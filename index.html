@@ -385,7 +385,7 @@ tbody tr:last-child td{border-bottom:none}
     <div class="sidebar-label">Menú</div>
     <button class="stab on" onclick="go('panorama')"><span class="stab-ico">📊</span><span class="stab-lbl">Panorama</span></button>
     <button class="stab" onclick="go('equipo')"><span class="stab-ico">👥</span><span class="stab-lbl">Equipo</span><span class="nb warn" id="nb-equipo">–</span></button>
-    <button class="stab" onclick="go('clientes')"><span class="stab-ico">🏢</span><span class="stab-lbl">Clientes</span><span class="nb" id="nb-clientes">–</span></button>
+    <button class="stab" style="display:none" aria-hidden="true" onclick="go('clientes')"><span class="stab-ico">🏢</span><span class="stab-lbl">Clientes</span><span class="nb" id="nb-clientes">–</span></button>
     <button class="stab" onclick="go('reportes')"><span class="stab-ico">📈</span><span class="stab-lbl">Reportes</span></button>
   </div>
   <div class="main">
@@ -2878,6 +2878,7 @@ function generarAlertaDudasIA(stA,stP){
   if(d.topDudas.length)detalle+=`<br>Más frecuentes: ${fmt(d.topDudas)}.`;
   if(d.dudasConDesarrollo)detalle+=`<br>⚠ ${d.dudasConDesarrollo} de estas dudas sí tocaron Desarrollo (col. S = SI); conviene revisarlas antes de darlas por resolubles con IA.`;
   if(d.topNoDudas.length)detalle+=`<br>Fuera del indicador (causa "cliente" que no son dudas): ${fmt(d.topNoDudas)}.`;
+  if(stA.dudasResueltas!=null&&stA.nSemanasRango){const xm=stA.dudasResueltas/(stA.nSemanasRango/SEMANAS_POR_MES);detalle+=`<br>📆 Se resuelven en promedio <b>${(Math.round(xm*10)/10).toLocaleString('es-MX')} dudas al mes</b> (${stA.dudasResueltas} cerradas en ${stA.nSemanasRango} semana${stA.nSemanasRango===1?'':'s'} ÷ 4.33). Detalle por mes en "Ritmo promedio".`;}
   const p=stP&&stP.dudasIA;
   if(p&&p.colOk&&p.total)detalle+=`<br>Periodo anterior: ${p.dudas} de ${p.total} (${p.pct}%).`;
   return{...base,titulo:`${d.pct}% de los tickets podrían resolverse con IA`,detalle};
@@ -3099,25 +3100,45 @@ function panoramaHtml(tipo){
 
 
 // Ritmo promedio: llegan y se resuelven, por día laboral (L-S) y por semana
+const SEMANAS_POR_MES=52/12; // ≈ 4.33
+function lunesISO(y,w){const e=new Date(y,0,4),d=(e.getDay()+6)%7;return new Date(y,0,4-d+(w-1)*7);}
 function ritmoHtml(){
   const ctx=window._repCtx;if(!ctx)return'';
-  const nSem=ctx.semanasEnRango.length||1,nDias=nSem*6;
+  const nSem=ctx.semanasEnRango.length||1,nDias=nSem*6,nMes=nSem/SEMANAS_POR_MES;
   const ids=new Set(ctx.semanasEnRango.map(s=>s.id));
   const llegan=ctx.ticketsActual.length;
   const res=resueltosPorCierre(ids);
   const sop=res.filter(r=>!esDesarrollo(r)&&esAgenteSoporte(r)).length,dev=res.filter(esDesarrollo).length,otros=res.length-sop-dev;
+  const dudasRes=res.filter(esDudaIA);
   const f=v=>(Math.round(v*10)/10).toLocaleString('es-MX');
-  const fila=(ic,lbl,n,c)=>`<tr><td>${ic} ${lbl}</td><td style="text-align:right;font-weight:700;font-size:16px;color:${c}">${f(n/nDias)}</td><td style="text-align:right;font-weight:700;font-size:16px;color:${c}">${f(n/nSem)}</td><td style="text-align:right;color:var(--etk-gray)">${n}</td></tr>`;
-  return`<div class="card"><div class="card-head"><div class="card-title">⚖️ Ritmo promedio</div><span class="etk-note">${ctx.rangoLabel} · ${nSem} semana${nSem===1?'':'s'} · ${nDias} días laborales (L-S)</span></div>
+  const fila=(ic,lbl,n,c,sub)=>`<tr><td>${ic} ${lbl}${sub?`<div class="etk-note">${sub}</div>`:''}</td><td style="text-align:right;font-weight:700;font-size:16px;color:${c}">${f(n/nDias)}</td><td style="text-align:right;font-weight:700;font-size:16px;color:${c}">${f(n/nSem)}</td><td style="text-align:right;font-weight:700;font-size:16px;color:${c}">${f(n/nMes)}</td><td style="text-align:right;color:var(--etk-gray)">${n}</td></tr>`;
+  // Dudas resueltas por mes calendario (según fecha de Resuelto, col. M)
+  const pIni=parseSemanaId(ctx.semanasEnRango[0].id),pFin=parseSemanaId(ctx.semanasEnRango[ctx.semanasEnRango.length-1].id);
+  const ini=pIni?lunesISO(pIni.year,pIni.week):null,fin=pFin?new Date(lunesISO(pFin.year,pFin.week).getTime()+6*86400000):null;
+  const porMes={};
+  dudasRes.forEach(r=>{const d=new Date(cv(r,'M'));if(isNaN(d))return;const k=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');porMes[k]=(porMes[k]||0)+1;});
+  const MESES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  const meses=Object.keys(porMes).sort().map(k=>{const[y,m]=k.split('-').map(Number);const mi=new Date(y,m-1,1),mf=new Date(y,m,0);const parcial=ini&&fin&&(mi<ini||mf>fin);return{k,lbl:MESES[m-1]+' '+y,n:porMes[k],parcial};});
+  const completos=meses.filter(m=>!m.parcial);
+  const promCompletos=completos.length?completos.reduce((s,m)=>s+m.n,0)/completos.length:null;
+  const maxM=Math.max(1,...meses.map(m=>m.n));
+  return`<div class="card"><div class="card-head"><div class="card-title">⚖️ Ritmo promedio</div><span class="etk-note">${ctx.rangoLabel} · ${nSem} semana${nSem===1?'':'s'} · ${nDias} días laborales (L-S) · ≈ ${f(nMes)} meses</span></div>
     <div style="padding:0 16px 12px;overflow-x:auto"><table class="etk-table">
-      <thead><tr><th></th><th style="text-align:right">Por día</th><th style="text-align:right">Por semana</th><th style="text-align:right">Total</th></tr></thead>
+      <thead><tr><th></th><th style="text-align:right">Por día</th><th style="text-align:right">Por semana</th><th style="text-align:right">Por mes</th><th style="text-align:right">Total</th></tr></thead>
       <tbody>
         ${fila('📥','Tickets que llegan',llegan,'#5470c6')}
         ${fila('🎧','Se resuelven en Soporte',sop,'#3ba272')}
         ${fila('🛠','Se resuelven con Desarrollo',dev,'#9a60b4')}
         ${otros?fila('👥','Resueltos por guardias / apoyo',otros,'#8a97ab'):''}
+        ${colSClienteKey()?fila('🤖','Dudas resueltas',dudasRes.length,'#0891b2','causa = cliente y S-CLIENTE = duda_ · lo que podría resolver una IA'):''}
       </tbody></table>
-      <div class="etk-foot" style="padding:8px 0 0">Por día = total ÷ ${nDias} días laborales · por semana = total ÷ ${nSem}. Resueltos = cerrados en el periodo (col. G), sin importar cuándo se crearon. Si la semana actual no ha terminado, el promedio sale más bajo.</div>
+      ${colSClienteKey()&&meses.length>1?`<div class="etk-conc-h" style="margin-top:14px">🤖 Dudas resueltas por mes calendario</div>
+      <div style="display:flex;flex-direction:column;gap:6px;max-width:560px">${meses.map(m=>`<div style="display:flex;align-items:center;gap:10px;font-size:12.5px">
+        <span style="width:70px;color:#5b6b84">${m.lbl}</span>
+        <div class="etk-prog" style="flex:1;height:10px"><div style="width:${m.n/maxM*100}%;background:${m.parcial?'#b9e3ee':'#0891b2'}"></div></div>
+        <b style="width:40px;text-align:right">${m.n}</b><span class="etk-note" style="width:110px">${m.parcial?'mes incompleto':''}</span></div>`).join('')}</div>
+      ${promCompletos!=null?`<div style="margin-top:8px;font-size:13px">Promedio de los meses completos: <b style="color:#0891b2;font-size:15px">${f(promCompletos)} dudas al mes</b> <span class="etk-note">(${completos.map(m=>m.n).join(' + ')}) ÷ ${completos.length}</span></div>`:''}`:''}
+      <div class="etk-foot" style="padding:8px 0 0">Por día = total ÷ ${nDias} días laborales · por semana = total ÷ ${nSem} · por mes = total ÷ ${f(nMes)} (${nSem} semanas ÷ 4.33). Resueltos = cerrados en el periodo (col. G), sin importar cuándo se crearon. ${meses.length>1?'Por mes calendario usa la fecha de Resuelto (col. M); los meses que el rango no cubre completos se marcan como incompletos y no entran al promedio.':''} Si la semana actual no ha terminado, el promedio sale más bajo.</div>
     </div></div>`;
 }
 
@@ -3154,7 +3175,9 @@ function personasRep(){
 function seleccionarPersonaRep(nombre){REP_PERSONA=nombre;const b=el('rep-desempeno-body');if(b)b.innerHTML=desempenoHtml();}
 function statsPersona(rows,persona){
   const col=persona.tipo==='soporte'?'O':'P';
-  const mias=rows.filter(r=>cv(r,col).trim().toLowerCase()===persona.nombre.toLowerCase());
+  const normA=v=>String(v||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ');
+  const objetivo=normA(persona.nombre);
+  const mias=rows.filter(r=>normA(cv(r,col))===objetivo); // SOLO tickets del agente seleccionado
   const cerradas=mias.filter(esCerradoJ);
   const paraSla=persona.tipo==='soporte'?cerradas.filter(r=>!esDesarrollo(r)):cerradas;
   const lim=slaLimites(persona.tipo);
@@ -3278,10 +3301,10 @@ function desempenoHtml(){
         <thead><tr><th>Semana</th><th>Asignados</th><th>Cerrados</th><th>Prom. solución</th><th>🔴 en rojo</th></tr></thead>
         <tbody>${tend.map(w=>`<tr${w.id===REP_INI&&ctx.semanasEnRango.length===1?' style="background:#f5f7fb"':''}><td style="font-weight:600">${w.id}</td><td>${w.recibidos}</td><td>${w.resueltos}</td><td>${w.prom!=null?slaPunto(per.tipo,w.prom)+w.prom.toFixed(1)+' d':'—'}</td><td>${w.b.rojo}</td></tr>`).join('')}</tbody>
       </table></div></div>
-    <div class="card"><div class="card-head"><div class="card-title">Tickets para revisar en la 1 a 1</div><span class="etk-note">top 10 que más tardaron en resolverse · llegaron en ${ctx.rangoLabel}</span></div>
+    <div class="card"><div class="card-head"><div class="card-title">Tickets para revisar en la 1 a 1</div><span class="etk-note">solo tickets de <b>${nombreVis}</b> · top 10 que más tardaron · llegaron en ${ctx.rangoLabel}</span></div>
       <div style="overflow-x:auto;padding:0 16px 14px">${s.lentos.length?`<table class="etk-table" style="font-size:12.5px">
-        <thead><tr><th>Ticket</th><th>Empresa</th><th>Categoría</th><th>Creado</th>${esSop?'<th>¿Pasó a Desarrollo?</th>':''}${hayColumnasNuevas(ctx.ticketsActual)?'<th>Tipo</th>':''}<th>Días op.</th></tr></thead>
-        <tbody>${s.lentos.map(x=>`<tr><td style="font-weight:600">#${cv(x.r,'I')}</td><td>${cv(x.r,'K')||'—'}</td><td>${cv(x.r,'T')||'—'}</td><td>${(cv(x.r,'L')||'').slice(0,10)}</td>${esSop?`<td>${x.dev?'🛠 Sí':'No'}</td>`:''}${hayColumnasNuevas(ctx.ticketsActual)?`<td>${esRequerimientoBL(x.r)?`📋 BL${idTeam(x.r)?' · '+escHtml(idTeam(x.r)):''}`:'Incidencia'}</td>`:''}<td>${slaPunto(x.dev?'desarrollo':'soporte',x.d)}${x.d.toFixed(1)}</td></tr>`).join('')}</tbody>
+        <thead><tr><th>Ticket</th><th>${esSop?'Agente (col. O)':'Desarrollador (col. P)'}</th><th>Empresa</th><th>Categoría</th><th>Creado</th><th>Resuelto</th>${esSop?'<th>¿Pasó a Desarrollo?</th>':''}${hayColumnasNuevas(ctx.ticketsActual)?'<th>Tipo</th>':''}<th>Días op.</th></tr></thead>
+        <tbody>${s.lentos.map(x=>`<tr><td style="font-weight:600">#${cv(x.r,'I')}</td><td>${escHtml(cv(x.r,esSop?'O':'P'))||'—'}</td><td>${cv(x.r,'K')||'—'}</td><td>${cv(x.r,'T')||'—'}</td><td>${(cv(x.r,'L')||'').slice(0,10)}</td><td>${(cv(x.r,'M')||'').slice(0,10)}</td>${esSop?`<td>${x.dev?'🛠 Sí':'No'}</td>`:''}${hayColumnasNuevas(ctx.ticketsActual)?`<td>${esRequerimientoBL(x.r)?`📋 BL${idTeam(x.r)?' · '+escHtml(idTeam(x.r)):''}`:'Incidencia'}</td>`:''}<td>${slaPunto(x.dev?'desarrollo':'soporte',x.d)}${x.d.toFixed(1)}</td></tr>`).join('')}</tbody>
       </table>${esSop?`<div class="etk-foot" style="padding:8px 0 0">Incluye los que pasaron a Desarrollo, para revisar si realmente debían escalarse. El semáforo usa la meta del área que lo resolvió.</div>`:''}`:'<div class="etk-foot">Sin tickets cerrados en el periodo.</div>'}
       ${ll?`<div class="etk-foot" style="padding:10px 0 0">📞 ${ll.total} llamadas completadas · espera prom. ${secToHms(ll.esperaProm)} · al habla prom. ${secToHms(ll.hablaProm)}</div>`:''}
       </div></div>
@@ -3348,6 +3371,8 @@ function renderAnalisisRango(){
   const stP=rangoPrevIds.size?calcularRango(ticketsPrev):null;
   // Resueltos del periodo = tickets cerrados (solved/closed) cuya semana de cierre (col. G) cae en el periodo, sin importar cuándo se crearon
   stA.resueltosCierre=resueltosPorCierre(rangoActualIds).length;
+  stA.dudasResueltas=resueltosPorCierre(rangoActualIds).filter(esDudaIA).length; // dudas cerradas en el periodo
+  stA.nSemanasRango=rangoActualIds.size;
   const conc=conciliarRecibidosResueltos(rangoActualIds,ticketsActual);
   window._repConciliacion=conc;
   if(stP)stP.resueltosCierre=resueltosPorCierre(rangoPrevIds).length;
